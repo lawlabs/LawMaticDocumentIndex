@@ -6,12 +6,14 @@ extension DocumentIndexStore {
         documentId: String,
         sourceFileHash: String,
         configId: String,
-        pages: [ExtractionPageResult]
+        pages: [ExtractionPageResult],
+        startedAt: Date? = nil
     ) throws {
         try write { db in
-            guard try Self.document(db, id: documentId) != nil else {
+            guard let document = try Self.document(db, id: documentId) else {
                 throw DocumentIndexError.notFound("документ \(documentId)")
             }
+            if let startedAt { try validateExtractionStart(startedAt, for: document, db: db) }
             try db.run(
                 """
                 DELETE FROM extraction_page_results
@@ -40,12 +42,14 @@ extension DocumentIndexStore {
         documentId: String,
         sourceFileHash: String,
         configId: String,
-        page: ExtractionPageResult
+        page: ExtractionPageResult,
+        startedAt: Date? = nil
     ) throws {
         try write { db in
-            guard try Self.document(db, id: documentId) != nil else {
+            guard let document = try Self.document(db, id: documentId) else {
                 throw DocumentIndexError.notFound("документ \(documentId)")
             }
+            if let startedAt { try validateExtractionStart(startedAt, for: document, db: db) }
             let now = Self.iso(Date())
             try db.run(
                 """

@@ -194,7 +194,7 @@ public struct DocumentSearchStageTimings: Equatable, Sendable {
 public struct DocumentSearchExecution: Sendable {
     public let requestedMode: UnifiedDocumentSearchMode
     public let resolvedMode: UnifiedDocumentSearchMode
-    public let results: [ChunkSearchResult]
+    public internal(set) var results: [ChunkSearchResult]
     public let embeddingDiagnostics: LocalEmbeddingSearchDiagnostics?
     public let searchDurationMilliseconds: Int
     public let stageTimings: DocumentSearchStageTimings
@@ -265,7 +265,8 @@ public struct ChunkSearchResult: Identifiable, Sendable {
     public let content: String
     public let utf16Start: Int
     public let utf16End: Int
-    public let pageNumber: Int?
+    public internal(set) var pageNumber: Int?
+    public internal(set) var lastPageNumber: Int?
     public let score: Float
     public let source: ChunkSearchSource
 
@@ -282,6 +283,7 @@ public struct ChunkSearchResult: Identifiable, Sendable {
         utf16Start: Int,
         utf16End: Int,
         pageNumber: Int?,
+        lastPageNumber: Int? = nil,
         score: Float,
         source: ChunkSearchSource
     ) {
@@ -297,6 +299,7 @@ public struct ChunkSearchResult: Identifiable, Sendable {
         self.utf16Start = utf16Start
         self.utf16End = utf16End
         self.pageNumber = pageNumber
+        self.lastPageNumber = lastPageNumber
         self.score = score
         self.source = source
     }
@@ -324,7 +327,7 @@ public enum ReciprocalRankFusion: Sendable {
         }
         for (rank, result) in uniqueSemantic.enumerated() {
             scores[result.chunkId, default: 0] += 1 / (k + Float(rank + 1))
-            values[result.chunkId] = result
+            if values[result.chunkId] == nil { values[result.chunkId] = result }
         }
 
         return scores
@@ -348,6 +351,7 @@ public enum ReciprocalRankFusion: Sendable {
                     utf16Start: value.utf16Start,
                     utf16End: value.utf16End,
                     pageNumber: value.pageNumber,
+                    lastPageNumber: value.lastPageNumber,
                     score: score,
                     source: .hybrid
                 )

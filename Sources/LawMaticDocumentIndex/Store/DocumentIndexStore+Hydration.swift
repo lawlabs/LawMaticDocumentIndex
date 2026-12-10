@@ -17,6 +17,14 @@ extension DocumentIndexStore {
         variantFilter: DocumentTextVariantFilter = .original
     ) throws -> [ChunkSearchResult] {
         guard !matches.isEmpty else { return [] }
+        if matches.count > 500 {
+            var hits: [ChunkSearchResult] = []
+            for start in stride(from: 0, to: matches.count, by: 500) {
+                hits += try hydrateChunks(matches: Array(matches[start..<min(start + 500, matches.count)]),
+                                          scope: scope, variantFilter: variantFilter)
+            }
+            return hits
+        }
         let db = try db()
         let roots = try workspaceRootPaths(db)
         var texts: [String: String] = [:]
@@ -41,7 +49,7 @@ extension DocumentIndexStore {
                 results.append(copy.with(score: match.score, source: .semantic))
             }
         }
-        return results
+        return try locatePages(results, query: nil)
     }
 
     /// Соседи чанка, если документ неизвестен: берётся первый текущий вариант текста.
@@ -251,6 +259,7 @@ extension ChunkSearchResult {
             utf16Start: utf16Start,
             utf16End: utf16End,
             pageNumber: pageNumber,
+            lastPageNumber: lastPageNumber,
             score: score,
             source: source
         )

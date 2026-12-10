@@ -178,23 +178,17 @@ extension DocumentIndexStore {
             try db.run(
                 """
                 INSERT INTO document_user_metadata(
-                    document_id, notes, importance, confidentiality, legal_relevance,
-                    is_evidence, evidence_description, tags_json, payload_json, updated_at_iso
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    document_id, notes, importance, confidentiality, payload_json, updated_at_iso
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(document_id) DO UPDATE SET
                     notes = excluded.notes,
                     importance = excluded.importance,
                     confidentiality = excluded.confidentiality,
-                    legal_relevance = excluded.legal_relevance,
-                    is_evidence = excluded.is_evidence,
-                    evidence_description = excluded.evidence_description,
-                    tags_json = excluded.tags_json,
                     payload_json = excluded.payload_json,
                     updated_at_iso = excluded.updated_at_iso
                 """,
                 record.documentId, record.notes, record.importance, record.confidentiality,
-                record.legalRelevance, record.isEvidence ? 1 : 0, record.evidenceDescription,
-                record.tagsJSON, record.payloadJSON, now
+                record.payloadJSON, now
             )
             guard let stored = try Self.documentUserMetadata(db, documentId: record.documentId) else {
                 throw DocumentIndexError.notFound("метаданные \(record.documentId)")
@@ -615,8 +609,7 @@ extension DocumentIndexStore {
         try firstRow(
             db,
             """
-            SELECT document_id, notes, importance, confidentiality, legal_relevance,
-                   is_evidence, evidence_description, tags_json, payload_json, updated_at_iso
+            SELECT document_id, notes, importance, confidentiality, payload_json, updated_at_iso
             FROM document_user_metadata WHERE document_id = ?
             """,
             [documentId],
@@ -633,12 +626,8 @@ extension DocumentIndexStore {
             notes: reader.string(1),
             importance: reader.string(2) ?? "normal",
             confidentiality: reader.string(3) ?? "public",
-            legalRelevance: reader.string(4) ?? "normal",
-            isEvidence: reader.bool(5),
-            evidenceDescription: reader.string(6),
-            tagsJSON: reader.string(7) ?? "[]",
-            payloadJSON: reader.string(8),
-            updatedAt: try requireDate(reader, 9, field: "updated_at")
+            payloadJSON: reader.string(4),
+            updatedAt: try requireDate(reader, 5, field: "updated_at")
         )
     }
 

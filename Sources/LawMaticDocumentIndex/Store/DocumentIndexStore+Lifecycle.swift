@@ -29,6 +29,14 @@ extension DocumentIndexStore {
             if state.status == .complete && !hasText {
                 throw DocumentIndexError.invalidArgument("complete без текста")
             }
+            if state.status == .partial, let sourceFileHash,
+               try db.scalar("SELECT source_file_hash FROM extraction_fingerprints WHERE document_id = ?", documentId) as? String == sourceFileHash,
+               let previous = try extractionState(documentId: documentId), previous.status == .complete,
+               let version = state.extractorVersion, previous.extractorId == state.extractorId,
+               (previous.extractorVersion ?? 0) >= version,
+               try textVariant(documentId: documentId, type: .original) != nil {
+                throw DocumentIndexError.invalidArgument("Повторное извлечение обработало файл частично. Предыдущий полный текст сохранён.")
+            }
             if hasText && (state.status == .complete || state.status == .partial) {
                 let attached = try attachText(documentId: documentId, content: content, pages: pages)
                 try db.run("DELETE FROM variant_pages WHERE variant_id = ?", attached.variant.id)
@@ -46,6 +54,11 @@ extension DocumentIndexStore {
                 }
                 _ = try completeStaleEmbedJobs()
             } else {
+                if let sourceFileHash,
+                   try db.scalar("SELECT source_file_hash FROM extraction_fingerprints WHERE document_id = ?", documentId) as? String == sourceFileHash,
+                   try textVariant(documentId: documentId, type: .original) != nil {
+                    throw DocumentIndexError.invalidArgument("Повторное извлечение не дало текста. Предыдущий текст этой версии файла сохранён.")
+                }
                 try Self.invalidateCurrentText(db, documentId: documentId)
                 _ = try completeStaleEmbedJobs()
             }
@@ -70,9 +83,7 @@ extension DocumentIndexStore {
             try validateMutation(mutationGuard, db: db)
             let documents = try self.documents(in: scope)
             for document in documents {
-                let location = document.absolutePath ?? document.relativePath ?? ""
-                try db.run("INSERT INTO index_removals VALUES (?, ?, ?) ON CONFLICT(root_id, path) DO UPDATE SET removed_at_iso = excluded.removed_at_iso",
-                    document.workspaceRootId ?? "", location, Self.iso(Date()))
+                try Self.markRemoval(db, document: document)
                 let hashes = try Self.currentTextHashes(db, documentId: document.id)
                 try Self.deleteDocument(db, id: document.id)
                 try Self.rebuildChunkFTSIfLinked(db, textHashes: hashes)
@@ -80,6 +91,13 @@ extension DocumentIndexStore {
             _ = try collectOrphanTexts()
             return documents.count
         }
+    }
+
+    static func markRemoval(_ db: SQLite.Connection, document: IndexedDocument) throws {
+        try db.run("""
+            INSERT INTO index_removals VALUES (?, ?, ?)
+            ON CONFLICT(root_id, path) DO UPDATE SET removed_at_iso = excluded.removed_at_iso
+            """, document.workspaceRootId ?? "", document.relativePath ?? document.absolutePath ?? "", Self.iso(Date()))
     }
 
     public func clearIndex(mutationGuard: DocumentIndexMutationGuard? = nil) throws {
@@ -158,6 +176,9 @@ extension DocumentIndexStore {
                     throw DocumentIndexError.invalidArgument("извлечение началось до удаления из индекса; результат отменён")
                 }
             }
+            if let extractionStartedAt, let existing = try indexedDocument(at: location) {
+                try validateExtractionStart(extractionStartedAt, for: existing, db: db)
+            }
             let document: IndexedDocument
             switch location {
             case let .workspace(rootId, relativePath):
@@ -182,7 +203,32 @@ extension DocumentIndexStore {
                 nextRetryAfter: retryAfter, finishedAt: extraction.finishedAt)
             try storeExtraction(documentId: document.id, content: content, state: state,
                 pages: pages, sourceFileHash: fileHash)
+            if let extractionStartedAt {
+                try db.run("""
+                    INSERT INTO extraction_commits(document_id, started_at) VALUES (?, ?)
+                    ON CONFLICT(document_id) DO UPDATE SET started_at = excluded.started_at
+                    """, document.id, extractionStartedAt.timeIntervalSince1970)
+            }
             return document
+        }
+    }
+
+    func indexedDocument(at location: IndexedFileLocation) throws -> IndexedDocument? {
+        switch location {
+        case let .workspace(rootId, path): try document(workspaceRootId: rootId, relativePath: path)
+        case let .external(path): try document(absolutePath: path)
+        }
+    }
+
+    func validateExtractionStart(_ start: Date, for document: IndexedDocument, db: SQLite.Connection) throws {
+        let latest = try db.scalar("SELECT started_at FROM extraction_commits WHERE document_id = ?", document.id) as? Double
+        let removed = try db.scalar("SELECT removed_at_iso FROM index_removals WHERE root_id = ? AND path = ?",
+            document.workspaceRootId ?? "", document.relativePath ?? document.absolutePath ?? "") as? String
+        if let latest, latest > start.timeIntervalSince1970 {
+            throw DocumentIndexError.invalidArgument("Уже сохранён результат более позднего извлечения.")
+        }
+        if let removed, removed >= Self.iso(start) {
+            throw DocumentIndexError.invalidArgument("После начала извлечения текст был удалён.")
         }
     }
 

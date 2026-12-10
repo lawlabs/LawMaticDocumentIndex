@@ -29,6 +29,24 @@ func пропущенныеСтраницыНеДаютComplete() {
     #expect(assembled.processed == 1)
 }
 
+@Test("Текст с частично извлечённой страницы остаётся доступен, пока OCR выключен")
+func partialPageTextAndRetryWhenOCREnabled() {
+    let code = ExtractionErrorCode.ocrDisabled.rawValue
+    let pages = [ExtractionPageResult(pageNumber: 1, text: "Номер страницы", status: .partial, errorCode: code)]
+    let result = ExtractionPageAssembler.assemble(pages: pages, pagesTotal: 1)
+    #expect(result.status == .partial)
+    #expect(result.processed == 0)
+    #expect(result.text.contains("Номер страницы"))
+    #expect(result.ranges.map(\.pageNumber) == [1])
+    #expect(ExtractionPageAssembler.assemble(pages: [], pagesTotal: 0).status == .failed)
+    for status in [ExtractionStatus.skipped, .partial, .failed] {
+        #expect(!ExtractionRetry.shouldAutoRetry(status: status, errorCode: code, nextRetryAfter: nil))
+        #expect(ExtractionRetry.shouldAutoRetry(status: status, errorCode: code, nextRetryAfter: nil, autoOCREnabled: true))
+    }
+    #expect(!ExtractionRetry.shouldAutoRetry(status: .failed, errorCode: ExtractionErrorCode.pdfPasswordRequired.rawValue,
+        nextRetryAfter: nil, autoOCREnabled: true))
+}
+
 @Test("Пустая успешно распознанная страница завершена и не ломает complete")
 func пустаяСтраницаСчитаетсяЗавершённой() {
     let pages = [
@@ -170,4 +188,22 @@ private struct ExtensionFixture {
         let root = try await store.registerWorkspaceRoot(name: "Work", localPath: "/tmp/work")
         return ExtensionFixture(temp: temp, store: store, root: root)
     }
+}
+
+@Test("Неполный повтор OCR не заменяет полный текст той же версии файла")
+func partialRetryPreservesCompleteText() async throws {
+    let fixture = try await ExtensionFixture.open()
+    let location = IndexedFileLocation.workspace(rootId: fixture.root.id, relativePath: "скан.tiff")
+    let state = ExtractionState(documentId: "", status: .complete, extractorId: "image-ocr-registry",
+        extractorVersion: 2, pagesTotal: 2, pagesProcessed: 2)
+    let original = try await fixture.store.ingestFile(location: location, fileSize: 10, modifiedAt: Date(),
+        fileHash: "same", content: "первая страница\nвторая страница", extraction: state)
+    let partial = ExtractionState(documentId: "", status: .partial, extractorId: "image-ocr-registry",
+        extractorVersion: 2, pagesTotal: 2, pagesProcessed: 1, errorCode: ExtractionErrorCode.ocrPageLimit.rawValue)
+    await #expect(throws: DocumentIndexError.self) {
+        _ = try await fixture.store.ingestFile(location: location, fileSize: 10, modifiedAt: Date(),
+            fileHash: "same", content: "первая страница", extraction: partial)
+    }
+    #expect(try await fixture.store.documentText(documentId: original.id) == "первая страница\nвторая страница")
+    #expect(try await fixture.store.extractionState(documentId: original.id)?.status == .complete)
 }

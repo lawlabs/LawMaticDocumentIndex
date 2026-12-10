@@ -32,7 +32,9 @@ Legalic и другие клиенты открывают уже готовую 
 
 https://github.com/lawlabs/LawMaticDocumentIndex
 
-Номера версии у пакета пока нет, поэтому в требовании зависимости укажите ветку `main`. После первого тега зависимость переводят на правило Version.
+Выберите Exact Version `1.0.0`. В SwiftPM укажите `.package(url: "https://github.com/lawlabs/LawMaticDocumentIndex.git", exact: "1.0.0")`.
+
+Версия пакета 1.0.0 поддерживает ядро SQLite v2 и расширения Finder до v6. Метод `searchDocuments` группирует совпадения по документам. Методы `reading(documentID:in:type:)` и `chatExcerpt(documentID:in:page:)` читают текущую редакцию в выбранной области. При передаче в ИИ сохранённую ссылку на материал нужно повторно проверить по актуальному снимку.
 
 Продукт для цели приложения: `LawMaticDocumentIndex`.
 

@@ -36,7 +36,7 @@ public enum DocumentIndexSchema {
     /// Версия чанкинга (размер окна, overlap, правила границ).
     public static let chunkingVersion = 1
     /// Версия DDL расширений Finder в том же файле (дела, факты, анонимизация).
-    public static let finderExtensionVersion = 4
+    public static let finderExtensionVersion = 6
     public static let supportedReaderFeatures: Set<String> = ["explicit_case_documents"]
 
     /// Имена таблиц ядра контракта (без shadow-таблиц FTS).
@@ -53,7 +53,8 @@ public enum DocumentIndexSchema {
         "case_lawyer_tasks", "case_tags", "document_relations", "document_user_metadata",
         "anonymization_runs", "anonymization_entities", "anonymization_occurrences",
         "file_bookmarks", "extraction_fingerprints", "variant_pages", "text_variant_history", "index_removals",
-        "extraction_page_results", "case_document_links",
+        "extraction_page_results", "case_document_links", "extraction_commits", "external_source_directories",
+        "document_image_descriptions", "document_descriptions_fts",
     ]
 
     /// DDL ядра. Порядок важен: внешние ключи ссылаются на уже созданные таблицы.
@@ -305,6 +306,8 @@ public enum DocumentIndexSchema {
         "CREATE TABLE IF NOT EXISTS index_removals (root_id TEXT NOT NULL, path TEXT NOT NULL, removed_at_iso TEXT NOT NULL, PRIMARY KEY(root_id, path))",
         "CREATE TABLE IF NOT EXISTS text_variant_history (id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, variant_type TEXT NOT NULL, text_hash TEXT NOT NULL REFERENCES texts(text_hash), source_file_hash TEXT, archived_at_iso TEXT NOT NULL, pages_json TEXT NOT NULL)",
         "CREATE INDEX IF NOT EXISTS idx_text_variant_history_hash ON text_variant_history(text_hash)",
+        "CREATE TABLE IF NOT EXISTS external_source_directories (document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, directory_identity TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS extraction_commits (document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, started_at REAL NOT NULL)",
         "CREATE TABLE IF NOT EXISTS extraction_fingerprints (document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, source_file_hash TEXT)",
         "CREATE TABLE IF NOT EXISTS variant_pages (variant_id TEXT NOT NULL REFERENCES text_variants(id) ON DELETE CASCADE, page_number INTEGER NOT NULL, utf16_start INTEGER NOT NULL, utf16_end INTEGER NOT NULL, PRIMARY KEY(variant_id, page_number))",
         """
@@ -423,10 +426,6 @@ public enum DocumentIndexSchema {
             notes                   TEXT,
             importance              TEXT NOT NULL DEFAULT 'normal',
             confidentiality         TEXT NOT NULL DEFAULT 'public',
-            legal_relevance         TEXT NOT NULL DEFAULT 'normal',
-            is_evidence             INTEGER NOT NULL DEFAULT 0 CHECK (is_evidence IN (0, 1)),
-            evidence_description    TEXT,
-            tags_json               TEXT NOT NULL DEFAULT '[]',
             payload_json            TEXT,
             updated_at_iso          TEXT NOT NULL,
             FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
@@ -523,6 +522,46 @@ public enum DocumentIndexSchema {
     static func create(in db: SQLite.Connection) throws {
         for statement in statements + extensionStatements {
             try db.execute(statement)
+        }
+        try createDescriptionIndex(in: db)
+    }
+
+    /// SQL triggers keep the text index in sync with notes and image descriptions.
+    private static func createDescriptionIndex(in db: SQLite.Connection) throws {
+        let isNew = try db.scalar("SELECT 1 FROM sqlite_master WHERE name = 'document_descriptions_fts'") == nil
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS document_image_descriptions (
+                document_id TEXT PRIMARY KEY NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                content TEXT NOT NULL, method TEXT NOT NULL,
+                source_file_hash TEXT NOT NULL, updated_at_iso TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS document_descriptions_fts USING fts5(
+                notes, image, tokenize='\(ftsTokenizer)'
+            );
+            CREATE TRIGGER IF NOT EXISTS descriptions_remove_document BEFORE DELETE ON documents BEGIN
+                DELETE FROM document_descriptions_fts WHERE rowid = OLD.rowid;
+            END;
+            """)
+        let select = """
+            INSERT INTO document_descriptions_fts(rowid, notes, image)
+            SELECT d.rowid, replace(replace(m.notes, 'ё', 'е'), 'Ё', 'Е'),
+                   replace(replace(i.content, 'ё', 'е'), 'Ё', 'Е')
+            FROM documents d LEFT JOIN document_user_metadata m ON m.document_id = d.id
+            LEFT JOIN document_image_descriptions i ON i.document_id = d.id
+            WHERE (m.notes IS NOT NULL OR i.content IS NOT NULL)
+            """
+        if isNew { try db.run(select) }
+        for table in ["document_user_metadata", "document_image_descriptions"] {
+            for event in ["insert", "update", "delete"] {
+                let row = event == "delete" ? "OLD" : "NEW"
+                try db.execute("""
+                    CREATE TRIGGER IF NOT EXISTS descriptions_\(table)_\(event) AFTER \(event) ON \(table) BEGIN
+                        DELETE FROM document_descriptions_fts
+                            WHERE rowid = (SELECT rowid FROM documents WHERE id = \(row).document_id);
+                        \(select) AND d.id = \(row).document_id;
+                    END;
+                    """)
+            }
         }
     }
 }

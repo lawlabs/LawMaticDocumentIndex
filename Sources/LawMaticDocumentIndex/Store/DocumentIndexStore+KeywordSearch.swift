@@ -83,7 +83,7 @@ extension DocumentIndexStore {
         }
 
         return KeywordSearchResult(
-            hits: Self.firstChunks(Self.orderCopiesByFileName(collected, stems: stems), limit: limit),
+            hits: try locatePages(Self.firstChunks(Self.orderCopiesByFileName(collected, stems: stems), limit: limit), query: query),
             weakestMatchMode: weakest,
             stems: stems
         )

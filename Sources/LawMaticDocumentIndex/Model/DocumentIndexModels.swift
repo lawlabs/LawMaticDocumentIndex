@@ -130,7 +130,9 @@ public enum ExtractionStatus: String, Sendable, CaseIterable, Codable {
 
 /// Стабильные машинные коды ошибок извлечения (контракт v2, §7.2).
 public enum ExtractionErrorCode: String, Sendable, CaseIterable {
+    case ocrDisabled = "ocr_disabled"
     case ocrPageLimit = "ocr_page_limit"
+    case pdfPasswordRequired = "pdf_password_required"
     case fileTooLarge = "file_too_large"
     case unsupportedFormat = "unsupported_format"
     case readFailed = "read_failed"
@@ -199,8 +201,12 @@ public enum ExtractionRetry: Sendable {
         status: ExtractionStatus,
         errorCode: String?,
         nextRetryAfter: Date?,
-        now: Date = Date()
+        now: Date = Date(),
+        autoOCREnabled: Bool = false
     ) -> Bool {
+        if errorCode == ExtractionErrorCode.ocrDisabled.rawValue {
+            return autoOCREnabled && [.skipped, .partial, .failed].contains(status)
+        }
         switch status {
         case .complete, .noText, .unsupported, .skipped:
             return false
@@ -214,7 +220,9 @@ public enum ExtractionRetry: Sendable {
     }
 
     public static func isTerminalFailure(_ errorCode: String?) -> Bool {
-        errorCode == "ocr_disabled" || errorCode == ExtractionErrorCode.unsupportedFormat.rawValue
+        errorCode == ExtractionErrorCode.ocrDisabled.rawValue ||
+            errorCode == ExtractionErrorCode.pdfPasswordRequired.rawValue ||
+            errorCode == ExtractionErrorCode.unsupportedFormat.rawValue
     }
 }
 
@@ -304,13 +312,14 @@ public enum ExtractionPageAssembler: Sendable {
         var processed = 0
         var sawFailure = false
         var sawSkip = false
-        for number in 1...max(pagesTotal, 0) {
+        for index in 0..<max(pagesTotal, 0) {
+            let number = index + 1
             guard let page = byNumber[number] else {
                 sawFailure = true
                 continue
             }
-            if page.status == .complete || page.status == .noText {
-                processed += 1
+            if page.status == .complete || page.status == .noText || page.status == .partial {
+                if page.status != .partial { processed += 1 } else { sawFailure = true }
                 let start = text.utf16.count
                 if !page.text.isEmpty {
                     text += page.text
@@ -327,7 +336,7 @@ public enum ExtractionPageAssembler: Sendable {
         let status: ExtractionStatus
         if processed == pagesTotal && pagesTotal > 0 {
             status = empty ? .noText : .complete
-        } else if processed == 0 && sawSkip && !sawFailure {
+        } else if processed == 0 && empty && sawSkip && !sawFailure {
             status = .skipped
         } else if processed == 0 && empty {
             status = .failed

@@ -142,7 +142,9 @@ extension DocumentIndexStore {
                                    caseContext: DocumentIndexCaseIngestContext?, attachToCase: Bool,
                                    absolutePath: String, fileSize: Int64, modifiedAt: Date, fileHash: String?,
                                    content: String?, extraction: ExtractionState?, pages: [TextPageRange] = [],
-                                   startedAt: Date, mutationGuard: DocumentIndexMutationGuard) throws -> IndexedDocument {
+                                   startedAt: Date, mutationGuard: DocumentIndexMutationGuard,
+                                   initialMetadata: DocumentUserMetadataRecord? = nil, preserveCatalogEntry: Bool = false,
+                                   verifiedSource: DocumentSourceRevision? = nil) throws -> IndexedDocument {
         let previousBindings = localWorkspacePaths
         do {
             return try write { db in
@@ -175,7 +177,10 @@ extension DocumentIndexStore {
                     _ = try moveDocument(id: external.id, toWorkspaceRootId: id, relativePath: relative)
                 }
                 let indexed: IndexedDocument
-                if let extraction {
+                if preserveCatalogEntry, let catalogDocument = try indexedDocument(at: location) {
+                    try validateExtractionStart(startedAt, for: catalogDocument, db: db)
+                    indexed = catalogDocument
+                } else if let extraction {
                     indexed = try ingestFile(location: location, fileSize: fileSize, modifiedAt: modifiedAt,
                         fileHash: fileHash, content: content ?? "", extraction: extraction, pages: pages, extractionStartedAt: startedAt)
                 } else {
@@ -188,7 +193,18 @@ extension DocumentIndexStore {
                             fileModifiedAt: modifiedAt, fileHash: fileHash)
                     }
                 }
+                if case .external(let path) = location, extraction != nil {
+                    try Self.rememberExternalDirectory(db, file: URL(fileURLWithPath: path), documentID: indexed.id)
+                }
+                // Extraction may initialize a card once. Later user edits belong to the metadata editor.
+                if var initialMetadata, try documentUserMetadata(documentId: indexed.id) == nil {
+                    initialMetadata.documentId = indexed.id
+                    _ = try upsertDocumentUserMetadata(initialMetadata)
+                }
                 if attachToCase, let selected { _ = try attachDocument(documentId: indexed.id, toCase: selected.id) }
+                if let verifiedSource, DocumentSourceRevision(following: URL(fileURLWithPath: absolutePath)) != verifiedSource {
+                    throw DocumentIndexError.invalidArgument("Файл изменился перед сохранением результата.")
+                }
                 try validateMutation(mutationGuard, db: db)
                 return indexed
             }

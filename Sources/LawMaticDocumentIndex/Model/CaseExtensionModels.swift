@@ -148,10 +148,6 @@ public struct DocumentUserMetadataRecord: Equatable, Sendable {
     public var notes: String?
     public var importance: String
     public var confidentiality: String
-    public var legalRelevance: String
-    public var isEvidence: Bool
-    public var evidenceDescription: String?
-    public var tagsJSON: String
     public var payloadJSON: String?
     public var updatedAt: Date
 
@@ -160,10 +156,6 @@ public struct DocumentUserMetadataRecord: Equatable, Sendable {
         notes: String? = nil,
         importance: String = "normal",
         confidentiality: String = "public",
-        legalRelevance: String = "normal",
-        isEvidence: Bool = false,
-        evidenceDescription: String? = nil,
-        tagsJSON: String = "[]",
         payloadJSON: String? = nil,
         updatedAt: Date = Date()
     ) {
@@ -171,10 +163,6 @@ public struct DocumentUserMetadataRecord: Equatable, Sendable {
         self.notes = notes
         self.importance = importance
         self.confidentiality = confidentiality
-        self.legalRelevance = legalRelevance
-        self.isEvidence = isEvidence
-        self.evidenceDescription = evidenceDescription
-        self.tagsJSON = tagsJSON
         self.payloadJSON = payloadJSON
         self.updatedAt = updatedAt
     }

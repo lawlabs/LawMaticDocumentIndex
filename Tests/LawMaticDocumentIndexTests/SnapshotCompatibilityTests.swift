@@ -28,7 +28,15 @@ func upgradeRealSnapshot() async throws {
     try await reader.open()
     let hits = try await reader.searchChunksKeyword(query: "договор", scope: .everything)
     #expect(!hits.hits.isEmpty)
-    #expect(hits.hits.allSatisfy { !$0.fileURL.isFileURL }, "Unbound roots must not borrow another computer's absolute path")
+    for hit in hits.hits {
+        let document = try #require(try await reader.document(id: hit.documentId))
+        switch document.locationKind {
+        case .workspace:
+            #expect(DocumentIndexPath.isUnavailableURL(hit.fileURL), "Unbound roots must not borrow another computer's absolute path")
+        case .external:
+            #expect(hit.fileURL.isFileURL && hit.fileURL.path == document.absolutePath)
+        }
+    }
     let exported = temp.directoryURL.appendingPathComponent("export.sqlite")
     try await writer.exportSnapshot(to: exported)
     let exportedReader = DocumentIndexStore(databaseURL: exported, mode: .readOnly)

@@ -94,12 +94,11 @@ func метаданныеДокументаИАнонимизация() async th
         DocumentUserMetadataRecord(
             documentId: document.id,
             notes: "важно",
-            confidentiality: "restricted",
-            isEvidence: true
+            confidentiality: "restricted"
         )
     )
     #expect(meta.notes == "важно")
-    #expect(try await store.documentUserMetadata(documentId: document.id)?.isEvidence == true)
+    #expect(try await store.documentUserMetadata(documentId: document.id)?.confidentiality == "restricted")
 
     let (run, entities) = try await store.upsertAnonymizationRun(
         AnonymizationRunRecord(documentId: document.id, caseId: theCase.id, status: "current", method: "rules"),

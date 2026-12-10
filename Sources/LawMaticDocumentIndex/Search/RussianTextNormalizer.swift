@@ -63,6 +63,30 @@ public enum RussianTextNormalizer: Sendable {
         return stems.isEmpty ? dropped : stems
     }
 
+    /// UTF-16 coordinates in the original chunk, including dates written in words.
+    static func matchRange(in text: String, query: String, stems: Set<String>) -> NSRange? {
+        let literal = (text as NSString).range(of: query, options: [.caseInsensitive, .diacriticInsensitive])
+        if literal.location != NSNotFound { return literal }
+        var matches: [NSRange] = []
+        var found: Set<String> = []
+        func record(_ token: String, _ range: Range<String.Index>) {
+            if stems.contains(token), found.insert(token).inserted {
+                matches.append(NSRange(range, in: text))
+            }
+        }
+        if stems.contains(where: { $0.hasPrefix("дата") }) {
+            for range in dateCharacterRanges(in: text) {
+                for token in dateTokens(in: String(text[range])) { record(token, range) }
+            }
+        }
+        var cache: [String: String] = [:]
+        enumerateTokens(in: text) { token, range in
+            record(normalizeToken(token, cache: &cache), range)
+            return found != stems
+        }
+        return matches.reduce(nil as NSRange?) { current, next in current.map { NSUnionRange($0, next) } ?? next }
+    }
+
     // MARK: - Даты
 
     /// Канонические токены дат, найденных в тексте.

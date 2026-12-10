@@ -28,6 +28,7 @@ public actor DocumentIndexSearch {
         public var variantFilter: DocumentTextVariantFilter
         public var limit: Int
         public var coveragePolicy: CoveragePolicy
+        fileprivate var preservePhysicalCopies = false
 
         public init(
             query: String,
@@ -141,6 +142,34 @@ public actor DocumentIndexSearch {
         }
     }
 
+    /// Limit applies to groups of documents. A lengthy PDF cannot exhaust a window with its snippets.
+    public func searchDocuments(_ request: DocumentSearchRequest) async throws -> DocumentSearchExecution {
+        var window = request
+        window.preservePhysicalCopies = true
+        guard request.limit > 0, !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return try await search(window)
+        }
+        let count = try await store.documentCount(in: request.scope)
+        let chunks = try await store.chunkCount(in: request.scope, variantFilter: request.variantFilter)
+        let ceiling = max(1, chunks, count * 2)
+        let descriptions = request.variantFilter == .anonymized ? [] :
+            try await store.searchDocumentDescriptions(query: request.query, scope: request.scope, limit: max(1, count * 2))
+        window.limit = min(max(40, request.limit), ceiling)
+        while true {
+            try Task.checkCancellation()
+            var execution = try await search(window)
+            let groups = DocumentHitGroup.make(execution.results + descriptions)
+            if groups.count >= request.limit || window.limit == ceiling
+                || Set(execution.results.map(\.chunkId)).count < window.limit && execution.results.count < window.limit {
+                execution.results = groups.prefix(request.limit).flatMap { group in
+                    ([group.primary] + group.copies).flatMap { group.hits[$0.documentId] ?? [] }
+                }
+                return execution
+            }
+            window.limit = min(ceiling, window.limit * 2)
+        }
+    }
+
     public func context(
         chunkId: String,
         documentId: String? = nil,
@@ -235,7 +264,7 @@ public actor DocumentIndexSearch {
         return Self.execution(
             request: request,
             resolved: resolved,
-            results: Array(branch.results.prefix(limit)),
+            results: request.preservePhysicalCopies ? branch.results : Array(branch.results.prefix(limit)),
             diagnostics: branch.diagnostics,
             startedAt: startedAt,
             fusionMs: branch.hydrateMs
@@ -279,11 +308,21 @@ public actor DocumentIndexSearch {
             semantic: semantic.results,
             limit: limit
         )
+        var ranked = merged
+        if request.preservePhysicalCopies {
+            let byChunk = Dictionary(grouping: lexical.hits + semantic.results, by: \.chunkId)
+            ranked = merged.flatMap { primary in
+                var seen = Set([primary.documentId])
+                return [primary] + (byChunk[primary.chunkId] ?? []).compactMap {
+                    seen.insert($0.documentId).inserted ? $0.with(score: primary.score, source: .hybrid) : nil
+                }
+            }
+        }
         let fusionMs = Self.elapsedMilliseconds(since: fusionStartedAt)
         return Self.execution(
             request: request,
             resolved: .hybrid,
-            results: merged,
+            results: ranked,
             diagnostics: semantic.diagnostics,
             startedAt: startedAt,
             lexicalMs: lexicalMs,

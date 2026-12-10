@@ -20,9 +20,7 @@ func повторныйIngestСохраняетМетаданныеИИдент�
         DocumentUserMetadataRecord(
             documentId: first.id,
             notes: "заметка юриста",
-            confidentiality: "restricted",
-            isEvidence: true,
-            tagsJSON: #"["договор"]"#
+            confidentiality: "restricted"
         )
     )
 
@@ -39,7 +37,6 @@ func повторныйIngestСохраняетМетаданныеИИдент�
     let meta = try await env.store.documentUserMetadata(documentId: first.id)
     #expect(meta?.notes == "заметка юриста")
     #expect(meta?.confidentiality == "restricted")
-    #expect(meta?.isEvidence == true)
     #expect(try await env.store.documentText(documentId: first.id) == "Новый текст иска без прежнего контрольного слова.")
     await env.store.close()
 }
