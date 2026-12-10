@@ -70,7 +70,7 @@ public enum RussianTextNormalizer: Sendable {
         var matches: [NSRange] = []
         var found: Set<String> = []
         func record(_ token: String, _ range: Range<String.Index>) {
-            if stems.contains(token), found.insert(token).inserted {
+            for stem in stems where token.hasPrefix(stem) && found.insert(stem).inserted {
                 matches.append(NSRange(range, in: text))
             }
         }

@@ -24,6 +24,9 @@ func descriptionSearchBackfillsExistingMetadata() async throws {
 
     let oldSnapshot = try await temp.openReader()
     #expect(try await oldSnapshot.searchDocumentDescriptions(query: "потеки", scope: .everything, limit: 10).isEmpty)
+    let legacyWindow = try await DocumentIndexSearch(store: oldSnapshot).searchDocuments(.init(query: "потеки", scope: .everything))
+    #expect(legacyWindow.results.map(\.documentId) == [document.id])
+    #expect(try await DocumentIndexSearch(store: oldSnapshot).searchDocuments(.init(query: "потеки", scope: .externalOnly)).results.isEmpty)
     await oldSnapshot.close()
 
     let writer = try await temp.openWriter()

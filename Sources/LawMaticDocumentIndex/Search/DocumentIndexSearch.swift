@@ -153,7 +153,7 @@ public actor DocumentIndexSearch {
         let chunks = try await store.chunkCount(in: request.scope, variantFilter: request.variantFilter)
         let ceiling = max(1, chunks, count * 2)
         let descriptions = request.variantFilter == .anonymized ? [] :
-            try await store.searchDocumentDescriptions(query: request.query, scope: request.scope, limit: max(1, count * 2))
+            try await store.searchDocumentDescriptions(query: request.query, scope: request.scope, limit: max(1, count * 2), includeLegacyNotes: true)
         window.limit = min(max(40, request.limit), ceiling)
         while true {
             try Task.checkCancellation()

@@ -27,7 +27,7 @@ func portableDocumentWindow() async throws {
     let reader = try await db.openReader()
     let search = DocumentIndexSearch(store: reader)
     let scope = SearchScope.folderPath(workspaceRootId: root.id, relativePath: "A", recursive: true)
-    for word in ["89376", "обязательствами"] {
+    for word in ["89376", "обязательствами", "обяза 89376"] {
         let response = try await search.searchDocuments(.init(query: word, scope: scope, limit: 1))
         let group = try #require(DocumentHitGroup.make(response.results).first)
         #expect(group.copies.count == 1)

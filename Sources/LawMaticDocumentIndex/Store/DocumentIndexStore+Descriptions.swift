@@ -63,11 +63,13 @@ extension DocumentIndexStore {
     }
 
     /// Finder text-search results from descriptions. They do not participate in text variants or embeddings.
-    public func searchDocumentDescriptions(query: String, scope: SearchScope, limit: Int) throws -> [ChunkSearchResult] {
+    public func searchDocumentDescriptions(query: String, scope: SearchScope, limit: Int, includeLegacyNotes: Bool = false) throws -> [ChunkSearchResult] {
         let stems = RussianTextNormalizer.queryStems(from: query)
         guard !stems.isEmpty, limit > 0 else { return [] }
         let db = try db()
-        guard try db.scalar("SELECT 1 FROM sqlite_master WHERE name = 'document_descriptions_fts'") != nil else { return [] }
+        guard try db.scalar("SELECT 1 FROM sqlite_master WHERE name = 'document_descriptions_fts'") != nil else {
+            return includeLegacyNotes ? try searchLegacyNotes(stems: stems, scope: scope, limit: limit) : []
+        }
         let area = ScopeSQL(scope: scope, includeCaseLinks: try currentCapabilities().supportsExplicitCaseDocuments)
         var result: [ChunkSearchResult] = []
         var seen: Set<String> = []
@@ -103,5 +105,30 @@ extension DocumentIndexStore {
             }
         }
         return result
+    }
+
+    /// v4/v5 have manual notes but no descriptions FTS. Scope the scan before reading any notes.
+    private func searchLegacyNotes(stems: [String], scope: SearchScope, limit: Int) throws -> [ChunkSearchResult] {
+        let connection = try db()
+        guard try connection.scalar("SELECT 1 FROM sqlite_master WHERE name = 'document_user_metadata'") != nil else { return [] }
+        let area = ScopeSQL(scope: scope, includeCaseLinks: try currentCapabilities().supportsExplicitCaseDocuments)
+        let rows = try Self.allRows(connection, """
+            \(area.withClause)SELECT \(Self.documentColumns), m.notes
+            FROM document_user_metadata m JOIN documents d ON d.id = m.document_id
+            WHERE m.notes IS NOT NULL AND m.notes != '' AND \(area.predicate)
+            """, area.bindings) { (try Self.parseDocument($0), $0.string(16) ?? "") }
+        let ranked = rows.compactMap { document, notes -> (IndexedDocument, String, Int)? in
+            let tokens = RussianTextNormalizer.normalizeForIndex(notes).split(separator: " ")
+            let matches = stems.filter { stem in tokens.contains(where: { $0.hasPrefix(stem) }) }.count
+            return matches == 0 ? nil : (document, notes, matches)
+        }.sorted { $0.2 == $1.2 ? $0.0.id < $1.0.id : $0.2 > $1.2 }
+        return try ranked.prefix(limit).map { document, content, _ in
+            let id = "document_note:\(document.id)"
+            let location = try resolvedLocation(for: document)
+            return ChunkSearchResult(id: id, chunkId: id, documentId: document.id, fileURL: location.fileURL,
+                fileName: document.fileName, relativePath: document.relativePath ?? document.absolutePath ?? document.fileName,
+                variantType: DocumentDescriptionSource.notes.rawValue, documentTextHash: nil, content: content, utf16Start: 0,
+                utf16End: content.utf16.count, pageNumber: nil, score: 0, source: .lexical)
+        }
     }
 }
